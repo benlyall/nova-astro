@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Nova.Core.Astronomy;
 using Nova.Core.Equipment;
 using Nova.Core.Guiding;
 using Nova.Core.Simulation;
@@ -294,6 +296,45 @@ public class NewDeviceTests : IDisposable
 
 public class RoofAndWeatherTests
 {
+    [Fact]
+    public async Task AMountWithoutItsWeatherSensorSendsNoNaNs()
+    {
+        // OnStepX without a weather sensor: the mount's driver is a weather station too, and every reading is nan,
+        // which JSON can't hold (the web page was cut off each time the status was sent).
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        const string readings = "WEATHER_TEMPERATURE,WEATHER_HUMIDITY,WEATHER_BAROMETER,WEATHER_DEWPOINT";
+        using var server = new ScriptedServer(
+        [
+            """<defTextVector device="LX200 OnStep" name="DRIVER_INFO" state="Idle" perm="ro"><defText name="DRIVER_INTERFACE">133</defText></defTextVector>""",
+            """<defSwitchVector device="LX200 OnStep" name="CONNECTION" state="Ok" perm="rw" rule="OneOfMany"><defSwitch name="CONNECT">On</defSwitch><defSwitch name="DISCONNECT">Off</defSwitch></defSwitchVector>""",
+            """<defNumberVector device="LX200 OnStep" name="EQUATORIAL_EOD_COORD" state="Ok" perm="rw"><defNumber name="RA" format="%010.6m" min="0" max="24" step="0">5.5</defNumber><defNumber name="DEC" format="%010.6m" min="-90" max="90" step="0">-5.25</defNumber></defNumberVector>""",
+            """<defTextVector device="LX200 OnStep" name="TIME_UTC" state="Ok" perm="rw"><defText name="UTC">2026-12-26T18:00:00</defText><defText name="OFFSET">0</defText></defTextVector>""",
+            """<setNumberVector device="LX200 OnStep" name="EQUATORIAL_EOD_COORD" state="Ok"><oneNumber name="RA">6.5</oneNumber><oneNumber name="DEC">10</oneNumber></setNumberVector>""",
+            """<defNumberVector device="LX200 OnStep" name="WEATHER_PARAMETERS" state="Ok" perm="ro">""" + string.Concat(readings.Split(',').Select(r =>
+                $"""<defNumber name="{r}" label="{r}" format="%4.2f" min="-50" max="100" step="0">nan</defNumber>"""))
+                + """<defNumber name="WEATHER_WIND_SPEED" label="Wind" format="%4.2f" min="0" max="100" step="0">6</defNumber></defNumberVector>""",
+        ], line => line.Contains("TIME_UTC")
+            ? ["""<setNumberVector device="LX200 OnStep" name="EQUATORIAL_EOD_COORD" state="Ok"><oneNumber name="RA">nan</oneNumber><oneNumber name="DEC">nan</oneNumber></setNumberVector>""",
+               """<setNumberVector device="LX200 OnStep" name="WEATHER_PARAMETERS" state="Ok"><oneNumber name="WEATHER_WIND_SPEED">7</oneNumber></setNumberVector>"""]
+            : []);
+
+        await using var provider = new Nova.Indi.IndiEquipmentProvider("127.0.0.1", server.Port);
+        await provider.ConnectAsync(cts.Token);
+        for (var i = 0; i < 100 && provider.GetWeather("LX200 OnStep") is not { Readings.Count: > 0 }; i++) await Task.Delay(50, cts.Token);
+
+        var weather = provider.GetWeather("LX200 OnStep")!;
+        Assert.Equal("WEATHER_WIND_SPEED", Assert.Single(weather.Readings).Name); // the sensor that's there still shows
+        JsonSerializer.Serialize(weather.Readings); // threw
+
+        // The mount's position keeps its last good value rather than jumping to 0h 0°, or failing.
+        var mount = provider.GetMount("LX200 OnStep")!;
+        Assert.Equal(new EquatorialCoordinates(6.5, 10), mount.Coordinates);
+        await ((Nova.Indi.IndiMount)mount).SetClockAsync(DateTimeOffset.UtcNow, cts.Token); // the script answers with nan
+        for (var i = 0; i < 100 && weather.Readings is not [{ Value: 7 }]; i++) await Task.Delay(50, cts.Token);
+        Assert.Equal(7, weather.Readings[0].Value);
+        Assert.Equal(new EquatorialCoordinates(6.5, 10), mount.Coordinates);
+    }
+
     [Fact]
     public async Task OpensAndClosesAnIndiRollOffRoof()
     {

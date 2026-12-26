@@ -32,6 +32,12 @@ What changed in each release. The newest is first. A release's section here beco
   blue is busy, orange wants a look, red stops or has failed, and grey is off. A device that isn't connected has a
   ring instead of a filled dot.
 
+### Fixed
+
+- **Stuck on "NOVA connecting" with an OnStep mount:** without a weather sensor its driver sends "not a number" for the
+  temperature, humidity and so on, and NOVA cut the web page off each time it passed them on. Such values now count as
+  no reading, from any INDI driver.
+
 ## [0.5.1] - 2026-12-17
 
 ### Added

@@ -114,7 +114,7 @@ public abstract class IndiDevice(IndiClient client, string name) : IDevice
     /// <summary>GUIDE_RATE (fraction of sidereal), when the driver has it: RA's, else Dec's.</summary>
     public double? GuideRateSidereal =>
         Client.GetProperty(Name, "GUIDE_RATE") is { } p
-            ? (p["GUIDE_RATE_WE"] ?? p["GUIDE_RATE_NS"])?.Number is { } rate && rate > 0 ? rate : null
+            ? (p["GUIDE_RATE_WE"] ?? p["GUIDE_RATE_NS"])?.TryNumber is { } rate && rate > 0 ? rate : null
             : null;
 
     /// <summary>One guide pulse: TIMED_GUIDE_N/S/E/W for that many milliseconds, waiting until the driver has done it.</summary>
@@ -525,7 +525,7 @@ public sealed class IndiCamera(IndiClient client, string name) : IndiDevice(clie
                             : "The camera driver reported the exposure failed"));
                     return;
                 }
-                var remaining = p["CCD_EXPOSURE_VALUE"]?.Number ?? 0;
+                if (p["CCD_EXPOSURE_VALUE"]?.TryNumber is not { } remaining) return;
                 if (p.State == IndiState.Ok && remaining <= 0) State = CameraState.Downloading;
                 progress?.Report(new ExposureProgress(Math.Max(0, duration - remaining), duration, State));
             }
@@ -687,12 +687,18 @@ public sealed class IndiMount(IndiClient client, string name) : IndiDevice(clien
     }
     private static readonly TimeSpan MotionTimeout = TimeSpan.FromMinutes(10);
 
+    private sealed record Position(EquatorialCoordinates Value);
+    private volatile Position? _lastPosition;
+
+    /// <summary>Where the mount says it is. An update that isn't a number (nan) leaves the last good position.</summary>
     public EquatorialCoordinates Coordinates
     {
         get
         {
-            var p = Client.GetProperty(Name, Coords);
-            return p is null ? default : new EquatorialCoordinates(p["RA"]?.Number ?? 0, p["DEC"]?.Number ?? 0);
+            if (Client.GetProperty(Name, Coords) is not { } p) return default;
+            if (p["RA"]?.TryNumber is { } ra && p["DEC"]?.TryNumber is { } dec)
+                _lastPosition = new Position(new EquatorialCoordinates(ra, dec));
+            return _lastPosition?.Value ?? default;
         }
     }
 

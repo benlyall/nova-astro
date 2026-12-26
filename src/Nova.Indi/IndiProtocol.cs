@@ -282,7 +282,18 @@ public static partial class IndiNumber
     public static double Parse(string text) =>
         TryParse(text, out var v) ? v : throw new FormatException($"Not an INDI number: '{text}'");
 
+    /// <summary>
+    /// False for nan and infinity too: drivers send nan for a sensor that isn't there (OnStep without its weather
+    /// sensor), so it's no value rather than a number, and JSON couldn't carry it to the web page.
+    /// </summary>
     public static bool TryParse(string text, out double value)
+    {
+        if (TryParseAny(text, out value) && double.IsFinite(value)) return true;
+        value = 0;
+        return false;
+    }
+
+    private static bool TryParseAny(string text, out double value)
     {
         var s = text.Trim();
         if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) return true;

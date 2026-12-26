@@ -526,6 +526,28 @@ public class IndiClientTests
 public class IndiNumberFormatTests
 {
     [Theory]
+    [InlineData("nan")]
+    [InlineData("-nan")]
+    [InlineData("NaN")]
+    [InlineData("inf")]
+    [InlineData("-inf")]
+    [InlineData("Infinity")]
+    [InlineData("1e999")]
+    [InlineData("12:nan:00")]
+    public void NotANumberIsNoValue(string text)
+    {
+        Assert.False(IndiNumber.TryParse(text, out var value));
+        Assert.Equal(0, value);
+        Assert.Null(new IndiElement { Name = "X", Text = text }.TryNumber);
+    }
+
+    [Theory]
+    [InlineData("12.5", 12.5)]
+    [InlineData("-5:30:00", -5.5)]
+    [InlineData("1e-3", 0.001)]
+    public void NumbersStillParse(string text, double expected) => Assert.Equal(expected, IndiNumber.Parse(text), 9);
+
+    [Theory]
     [InlineData(5.588138, "%010.6m", "5:35:17")]
     [InlineData(-5.391111, "%09.6m", "-5:23:28")]
     [InlineData(5.588138, "%011.8m", "5:35:17.3")]
