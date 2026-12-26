@@ -4,6 +4,8 @@ What changed in each release. The newest is first. A release's section here beco
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
 ### Added
 
 - **Plans as files:** **File ▾** in the Plan tab downloads the plan on screen to your computer and uploads one made
@@ -856,7 +858,8 @@ The first release: ready-made downloads for 64-bit PCs (`linux-x64`) and the Ras
 - **Stellarium:** take its selection, act as its telescope, and turn its Oculars frame to the camera's angle.
 - **The mini PC:** restart and shut down from the page, network status, night mode.
 
-[Unreleased]: https://github.com/geoffpedder/nova-astro/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/geoffpedder/nova-astro/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/geoffpedder/nova-astro/releases/tag/v0.6.0
 [0.5.1]: https://github.com/geoffpedder/nova-astro/releases/tag/v0.5.1
 [0.5.0]: https://github.com/geoffpedder/nova-astro/releases/tag/v0.5.0
 [0.4.5]: https://github.com/geoffpedder/nova-astro/releases/tag/v0.4.5
