@@ -2,6 +2,7 @@
   // The Polar alignment tab: three-point (as N.I.N.A.'s TPPA) or with the camera on the pole (as SharpCap), the error
   // live in degrees, minutes and seconds, a target chart that zooms in as the error shrinks, and the latest frame
   // (with the mount's axis and the pole marked, on the pole).
+  import { onDestroy, untrack } from 'svelte'
   import { api } from '../lib/api'
   import { act, nova } from '../lib/state.svelte'
   import type { PolarAlignmentSettings } from '../lib/types'
@@ -88,6 +89,54 @@
   const image = $derived(nova.image && run?.imageId != null && nova.image.id === run.imageId ? nova.image : null)
   const overlay = $derived(run?.overlay ?? null)
   const imageUrl = $derived(image ? api.previewUrl(image, 'auto', true, 1600) : null)
+
+  // What's on screen: the last frame stays until the next one has loaded. A new frame gets here before the status that
+  // says it's polar alignment's (once a second), so showing only what matches would blank the picture at every frame.
+  /** arrived: when it replaced the one before (null for the frame that was already there when the tab opened). */
+  let shown = $state.raw<{ url: string; width: number; height: number; arrived: number | null } | null>(null)
+  let loading = false
+  let closed = false
+  const openedWith = untrack(() => run?.imageId ?? null)
+  $effect(() => {
+    if (run?.imageId == null) shown = null // a new run: nothing from the last one
+  })
+  $effect(() => {
+    if (imageUrl) untrack(loadNext)
+  })
+  onDestroy(() => (closed = true))
+
+  /** One at a time, then whichever is newest by then: on a slow connection frames are skipped, never piled up. */
+  async function loadNext() {
+    if (loading || !image || !imageUrl || imageUrl === shown?.url) return
+    const next = { url: imageUrl, width: image.width, height: image.height, arrived: image.id === openedWith ? null : Date.now() }
+    const started = run?.startedUtc
+    loading = true
+    let loaded = true
+    const waiting = new Image()
+    waiting.src = next.url
+    await waiting.decode().catch(() => (loaded = false))
+    loading = false
+    if (closed) return
+    if (loaded && run?.imageId != null && run.startedUtc === started) {
+      shown = { ...next, arrived: next.arrived && Date.now() }
+      now = Date.now()
+    }
+    if (imageUrl !== next.url) loadNext()
+  }
+
+  // How long ago the frame on screen came in, beside it.
+  let now = $state(Date.now())
+  $effect(() => {
+    if (!running) return
+    const timer = setInterval(() => (now = Date.now()), 1000)
+    return () => clearInterval(timer)
+  })
+  const frameAge = $derived.by(() => {
+    if (!running || !shown?.arrived) return 'Latest frame'
+    const seconds = Math.max(0, Math.floor((now - shown.arrived) / 1000))
+    if (seconds < 1) return 'New frame'
+    return `Latest frame: ${seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`} ago`
+  })
   const px = (arcsec: number) => (overlay ? arcsec / overlay.arcsecPerPixel : 0)
   const unit = $derived(overlay ? overlay.width / 320 : 1)
   const upArrow = $derived.by(() => {
@@ -310,9 +359,10 @@
     </div>
 
     <div class="frame">
-      {#if image && imageUrl}
-        <div class="picture" style:aspect-ratio="{image.width} / {image.height}">
-          <img src={imageUrl} alt="The latest frame" />
+      {#if shown}
+        <p class="muted small frame-note">{frameAge}</p>
+        <div class="picture" style:aspect-ratio="{shown.width} / {shown.height}">
+          <img src={shown.url} alt="The latest frame" />
           {#if overlay && method === 'Pole'}
             <svg viewBox="0 0 {overlay.width} {overlay.height}" role="img" aria-label="The mount's axis and the pole in the frame">
               {#if overlay.axis}
@@ -350,13 +400,17 @@
               {/if}
             </svg>
           {/if}
+          <!-- An outline that lights up and fades as each new frame comes in. -->
+          {#key shown.url}
+            {#if shown.arrived}<div class="new-frame"></div>{/if}
+          {/key}
         </div>
         {#if method === 'Pole' && overlay}
           <p class="muted small">Turn the knobs to bring the pole (the filled dot) into the axis rings: 5′, 1′ and 30″.</p>
         {/if}
       {:else}
         <p class="muted empty">
-          {run?.imageId != null && nova.image ? "The latest image isn't from polar alignment: its frames appear here as they're taken." : "The frames appear here as they're taken."}
+          {!running && run?.imageId != null && nova.image ? "The latest image isn't from polar alignment: its frames appear here as they're taken." : "The frames appear here as they're taken."}
         </p>
       {/if}
     </div>
@@ -589,6 +643,28 @@
   }
   .picture {
     overflow: hidden;
+  }
+  .frame-note {
+    margin: 0 0 4px;
+    font-variant-numeric: tabular-nums;
+  }
+  .new-frame {
+    position: absolute;
+    inset: 0;
+    border: 3px solid var(--text);
+    opacity: 0;
+    pointer-events: none;
+    animation: new-frame 1.2s ease-out;
+  }
+  @keyframes new-frame {
+    from {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .new-frame {
+      animation: none;
+    }
   }
   :global(:root[data-theme='night']) .picture img {
     filter: grayscale(1) sepia(1) saturate(6) hue-rotate(-50deg) brightness(0.55);

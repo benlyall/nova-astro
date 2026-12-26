@@ -37,6 +37,8 @@ What changed in each release. The newest is first. A release's section here beco
 - **Stuck on "NOVA connecting" with an OnStep mount:** without a weather sensor its driver sends "not a number" for the
   temperature, humidity and so on, and NOVA cut the web page off each time it passed them on. Such values now count as
   no reading, from any INDI driver.
+- **Polar alignment's picture blinking out** at every frame: it now stays until the next one is ready. The picture's
+  outline lights up briefly as a new frame comes in, and a line above says how long ago that was.
 
 ## [0.5.1] - 2026-12-17
 
