@@ -313,6 +313,7 @@ fi
 
 [ "$solver_only" = no ] && echo
 phd2=no
+phd2_failed=no
 if [ "$solver_only" = yes ]; then
   :
 elif [ "$indi_built" = yes ]; then
@@ -523,13 +524,27 @@ setup_arch() {
     aur_packages="$aur_packages $(grep "^$key|" <<<"$brand_table" | cut -d'|' -f2)"
   done
   [ -n "$database" ] && aur_packages="$aur_packages $database-star-db-astap"
-  [ "$phd2" = yes ] && aur_packages="$aur_packages phd2 novnc websockify"
+  local confirm=""
+  [ "$assume_yes" = yes ] && confirm="--noconfirm"
   if [ -n "$aur_packages" ]; then
     say "AUR packages:$aur_packages"
-    local confirm=""
-    [ "$assume_yes" = yes ] && confirm="--noconfirm"
     # shellcheck disable=SC2086
     "$aur" -S --needed $confirm $aur_packages
+  fi
+
+  # On its own, last: PHD2 is optional and built from its source, which can stop compiling for a while after an Arch
+  # update (wxWidgets 3.4 in December 2026). NOVA is installed either way.
+  if [ "$phd2" = yes ]; then
+    say "PHD2, from the AUR"
+    # shellcheck disable=SC2086
+    if ! "$aur" -S --needed $confirm phd2; then
+      phd2=no
+      phd2_failed=yes
+      echo "PHD2 couldn't be installed (see above): carrying on without it." >&2
+    elif ! "$aur" -S --needed $confirm novnc websockify; then
+      echo "noVNC couldn't be installed (see above): PHD2 works, but its screen won't show in the browser." >&2
+      echo "To try again later: $aur -S novnc websockify, then nova setup" >&2
+    fi
   fi
 }
 
@@ -684,4 +699,9 @@ if [ "$indi_choice" = own ]; then echo "NOVA uses your own INDI server ($indi_ho
 else echo "Choose your equipment's drivers in NOVA: Equipment → Drivers…"; fi
 echo "From now on: nova update (newest release), nova doctor (checks everything), nova setup (adds drivers), nova help"
 [ "$phd2" = yes ] && echo "PHD2 needs one-time setup on its screen (NOVA's Guiding tab): its equipment, and Tools → Enable Server."
+if [ "$phd2_failed" = yes ]; then
+  echo
+  echo "PHD2 isn't installed: its AUR package didn't install, which happens for a while after some Arch updates."
+  echo "Everything else is, and NOVA's own guider needs nothing more. To try PHD2 again later: nova setup"
+fi
 exit 0

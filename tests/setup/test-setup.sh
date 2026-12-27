@@ -64,6 +64,9 @@ problems=0
 as_user 'nova doctor' || problems=$?
 if [ "$problems" -ne 0 ]; then echo "nova doctor found $problems problem(s)" >&2; exit 1; fi
 
+# On Arch, setup carries on when PHD2's AUR package doesn't build: that passes, but say so.
+in_box 'command -v phd2 >/dev/null' || echo "::warning::$image: PHD2 couldn't be installed, so NOVA was tested without it"
+
 step "nova stop, nova start"
 as_user 'nova stop'
 in_box '! systemctl is-active --quiet nova && ! systemctl is-active --quiet indiserver' || { echo "nova stop left services running" >&2; exit 1; }

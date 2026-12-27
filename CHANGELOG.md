@@ -4,6 +4,11 @@ What changed in each release. The newest is first. A release's section here beco
 
 ## [Unreleased]
 
+### Fixed
+
+- **Setting up on Arch when PHD2 doesn't build:** `nova setup` stopped there, before installing NOVA (with wxWidgets
+  3.4, say). It now carries on without PHD2, says so at the end, and tries it again the next time you run it.
+
 ## [0.6.0] - 2026-12-26
 
 ### Added
