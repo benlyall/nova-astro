@@ -120,10 +120,11 @@ public sealed class SequencerService
         return File.Exists(path) ? JsonSerializer.Deserialize<Sequence>(File.ReadAllText(path), Sequence.Json) : null;
     }
 
+    /// <summary>Keeps a plan, finished or not (<see cref="Start"/> is what needs it complete).</summary>
     public void Save(Sequence sequence)
     {
         if (string.IsNullOrWhiteSpace(sequence.Name)) throw new ArgumentException("Give the sequence a name");
-        if (sequence.Validate() is { } problem) throw new ArgumentException(problem);
+        if (sequence.Validate(unfinished: true) is { } problem) throw new ArgumentException(problem);
         Directory.CreateDirectory(_folder);
         File.WriteAllText(PathFor(sequence.Name), JsonSerializer.Serialize(sequence, Sequence.Json));
         _log.Info($"Saved sequence '{sequence.Name}'");

@@ -295,6 +295,8 @@
     target: null,
     rows: [],
     order: 'ByRow',
+    // An emptied box is no frames yet.
+    targets: ($state.snapshot(targets) as SequenceTargetPlan[]).map((t) => ({ ...t, rows: t.rows.map((r) => ({ ...r, count: r.count || 0 })) })),
   })
 
   // Plans as files, to make on one computer and use on another.

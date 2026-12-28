@@ -236,6 +236,34 @@ public class SequencerTests : IDisposable
     }
 
     [Fact]
+    public async Task AnUnfinishedPlanCanBeSavedButNotStarted()
+    {
+        var rig = await SetUpAsync();
+        SequenceTargetPlan[] unfinished =
+        [
+            new(new SequenceTarget("", "", ""), [new SequenceRow("L", 180, 30)]),
+            new(new SequenceTarget("M 31", "00:42:44", ""), [new SequenceRow("L", 180, 30)]),
+            new(new SequenceTarget("M 31", "00:42:44", "+41:16:09"), []),
+        ];
+        foreach (var target in unfinished)
+        {
+            var plan = Plan(SequenceOrder.ByRow) with { Name = "Later", Targets = [target] };
+            rig.Sequencer.Save(plan);
+            Assert.Equal(target.Target, rig.Sequencer.Load("Later")!.Targets!.Single().Target);
+            Assert.False(rig.Sequencer.Start(plan, out var error));
+            Assert.NotNull(error);
+        }
+
+        // What's there must still be right, and it needs a name to be kept under.
+        var wrong = Plan(SequenceOrder.ByRow) with { Name = "Wrong" };
+        Assert.Throws<ArgumentException>(() => rig.Sequencer.Save(wrong with { Targets = [new(new SequenceTarget("", "25:00:00", ""), [])] }));
+        Assert.Throws<ArgumentException>(() => rig.Sequencer.Save(wrong with { Targets = [new(new SequenceTarget("", "", "north"), [])] }));
+        Assert.Throws<ArgumentException>(() => rig.Sequencer.Save(wrong with { Targets = [new(null, [new SequenceRow("L", 9000, 1)])] }));
+        Assert.Throws<ArgumentException>(() => rig.Sequencer.Save(wrong with { Name = " ", Targets = [unfinished[0]] }));
+        Assert.Equal(["Later"], rig.Sequencer.SavedNames());
+    }
+
+    [Fact]
     public async Task SavesLoadsAndDeletes()
     {
         var rig = await SetUpAsync();

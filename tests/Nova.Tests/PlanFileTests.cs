@@ -86,6 +86,13 @@ public class PlanFileTests
     }
 
     [Fact]
-    public void An_unfinished_plan_is_not_written() =>
-        Assert.Throws<ArgumentException>(() => PlanFile.Write(Plan() with { Targets = [new(new SequenceTarget("", "", ""), [])] }));
+    public void An_unfinished_plan_comes_back_unfinished()
+    {
+        var plan = Plan() with { Targets = [new(new SequenceTarget("", "", ""), []), new(new SequenceTarget("M 31", "00:42:44", ""), [new("L", 300, 0)])] };
+        var back = PlanFile.Parse(PlanFile.Write(plan));
+
+        Assert.Equal(plan.Targets!.Select(t => t.Target), back.Targets!.Select(t => t.Target));
+        Assert.Empty(back.Targets![0].Rows);
+        Assert.NotNull(back.Validate());
+    }
 }

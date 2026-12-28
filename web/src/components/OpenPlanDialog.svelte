@@ -19,7 +19,7 @@
   function describe(plan: Sequence): string {
     // Older plans have their one target at the top.
     const targets = plan.targets?.length ? plan.targets : [{ target: plan.target, rows: plan.rows }]
-    const names = targets.map((t) => t.target?.name).filter(Boolean).join(', ') || 'Wherever the scope points'
+    const names = targets.map((t) => t.target?.name).filter(Boolean).join(', ') || (targets.some((t) => t.target) ? 'No target yet' : 'Wherever the scope points')
     const rows = targets.flatMap((t) => t.rows ?? []).filter((r) => r.enabled)
     const frames = rows.reduce((n, r) => n + (r.count || 0), 0)
     const minutes = Math.round(rows.reduce((n, r) => n + (r.count || 0) * (r.exposureSeconds || 0), 0) / 60)

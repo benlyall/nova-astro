@@ -13,6 +13,8 @@ What changed in each release. The newest is first. A release's section here beco
 
 ### Changed
 
+- **Save a plan before it's finished:** a plan only needs a name to be saved or downloaded, so you can add targets,
+  coordinates or frames later. Starting it still needs all of them.
 - **A plan you can read at a glance:** each target in the Plan tab is a card in its own colour, saying its name, when it
   runs, its frames and how long they take. **Change** opens one to edit, one at a time. The settings for the whole
   night (Start, Between frames, At the end) are a line each until you open them, and gain, offset, bin and type are

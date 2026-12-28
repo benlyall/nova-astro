@@ -9,6 +9,8 @@ namespace Nova.Server.Services;
 /// <param name="Rotation">The framing's camera angle (position angle of the frame's top, degrees), from the target planner; null: any.</param>
 public sealed record SequenceTarget(string Name, string Ra, string Dec, double? Rotation = null)
 {
+    /// <summary>Not kept with the plan: an unfinished one may not have any yet.</summary>
+    [JsonIgnore]
     public EquatorialCoordinates Coordinates => EquatorialCoordinates.Parse(Ra, Dec);
 }
 
@@ -193,7 +195,9 @@ public sealed record Sequence(
     public SequenceWeather WeatherSettings => Weather ?? new SequenceWeather();
 
     /// <summary>What's wrong with this plan, or null.</summary>
-    public string? Validate()
+    /// <param name="unfinished">For keeping rather than running it: names, coordinates and frames may still be missing,
+    /// but what's there must be right.</param>
+    public string? Validate(bool unfinished = false)
     {
         var plans = Plans;
         for (var k = 0; k < plans.Count; k++)
@@ -201,7 +205,7 @@ public sealed record Sequence(
             var plan = plans[k];
             var which = plans.Count > 1 ? $"{plan.Target?.Name ?? $"Target {k + 1}"}: " : "";
             string Say(string message) => which.Length > 0 ? which + message : char.ToUpperInvariant(message[0]) + message[1..];
-            if (plan.Rows.Count == 0 || !plan.Rows.Any(r => r.Enabled && r.Count > 0)) return Say($"add at least one row of frames");
+            if (!unfinished && (plan.Rows.Count == 0 || !plan.Rows.Any(r => r.Enabled && r.Count > 0))) return Say($"add at least one row of frames");
             foreach (var (row, i) in plan.Rows.Select((r, i) => (r, i + 1)))
             {
                 if (row.ExposureSeconds is < 0 or > 3600) return Say($"row {i}: exposure must be between 0 and 3600 seconds");
@@ -210,21 +214,24 @@ public sealed record Sequence(
             }
             if (plan.Target is { } t)
             {
-                if (string.IsNullOrWhiteSpace(t.Name)) return Say($"give the target a name");
+                if (!unfinished && string.IsNullOrWhiteSpace(t.Name)) return Say($"give the target a name");
                 try
                 {
-                    _ = t.Coordinates;
+                    // Unfinished, either may be blank: a valid stand-in for it, so the other is still checked.
+                    _ = unfinished
+                        ? EquatorialCoordinates.Parse(string.IsNullOrWhiteSpace(t.Ra) ? "0" : t.Ra, string.IsNullOrWhiteSpace(t.Dec) ? "0" : t.Dec)
+                        : t.Coordinates;
                 }
                 catch (FormatException ex)
                 {
                     return Say($"target coordinates: {ex.Message}");
                 }
             }
-            else if (plans.Count > 1)
+            else if (!unfinished && plans.Count > 1)
             {
                 return $"Target {k + 1} needs coordinates (only a single-target plan can image wherever the scope points)";
             }
-            if (Start.CenterTarget && plan.Target is null) return "Centring needs a target";
+            if (!unfinished && Start.CenterTarget && plan.Target is null) return "Centring needs a target";
             if (plan.StartAfter is { Length: > 0 } a && !SequenceTargetPlan.TryParseClock(a, out _)) return Say($"start after must be a time like 22:30");
             if (plan.StopAt is { Length: > 0 } b && !SequenceTargetPlan.TryParseClock(b, out _)) return Say($"stop at must be a time like 01:15");
             if (plan.MinAltitude is < -10 or > 89) return Say($"minimum altitude must be between -10 and 89°");

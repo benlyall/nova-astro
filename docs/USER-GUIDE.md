@@ -795,7 +795,8 @@ One whose window has passed, or that won't rise in time, is skipped.
 Frame counts, *Refocus when* and *At the end* (including when the night ends) can be changed while it runs; the
 rest is fixed once it starts. While it runs, the progress box shows the current exposure (or, between frames,
 what's happening: autofocus, a slew, a dither), the whole sequence's progress, and when it should finish. Sequences are saved by name (**File ▾** → *Save*) in `~/.config/nova/sequences/`;
-the trash can deletes the one that's open.
+the trash can deletes the one that's open. A plan can be saved unfinished, say without its targets' coordinates, but
+needs everything filled in to start.
 
 **Plan on another computer:** **File ▾** → *Download this plan* saves what's on screen as a file (ending in
 `.nova-plan.json`), and *Upload a plan…* opens one, say from a computer at home running NOVA's simulator. An uploaded

@@ -18,10 +18,10 @@ public static class PlanFile
 
     public static string FileName(Sequence plan) => (ImagingService.FolderName(plan.Name) ?? "plan") + Extension;
 
-    /// <exception cref="ArgumentException">The plan isn't complete enough to use (as when saving it).</exception>
+    /// <exception cref="ArgumentException">Something in the plan can't be used (as when saving it; it may be unfinished).</exception>
     public static string Write(Sequence plan)
     {
-        if (plan.Validate() is { } problem) throw new ArgumentException(problem);
+        if (plan.Validate(unfinished: true) is { } problem) throw new ArgumentException(problem);
         return JsonSerializer.Serialize(new Envelope(Format, Version, plan), Sequence.Json);
     }
 
@@ -73,6 +73,6 @@ public static class PlanFile
             Dither = plan.DitherSettings, Autofocus = plan.AutofocusSettings, End = plan.EndSettings,
             MeridianFlip = plan.MeridianFlipSettings, Flats = plan.FlatsSettings, Weather = plan.WeatherSettings,
         };
-        return plan.Validate() is { } problem ? throw new ArgumentException(problem) : plan;
+        return plan.Validate(unfinished: true) is { } problem ? throw new ArgumentException(problem) : plan;
     }
 }
