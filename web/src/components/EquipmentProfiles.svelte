@@ -40,6 +40,10 @@
   // "(none)": a role left empty, so nothing's connected for it.
   const contents = (p: EquipmentProfile) =>
     roles.filter(([key]) => p.devices[key] && p.devices[key] !== '(none)').map(([key, role]) => ({ role, name: p.devices[key]! }))
+  // In the profile in use, a device that isn't there: unplugged, or left over from a driver the profile doesn't have.
+  const present = $derived(new Set((nova.status?.devices ?? []).map((d) => d.name)))
+  const absent = (p: EquipmentProfile, name: string) =>
+    p.name === status?.active && nova.status?.serverConnected === true && !present.has(name)
 
   async function choose(value: string) {
     if (value === NewProfile) {
@@ -98,7 +102,14 @@
     {#if existing}
       <ul class="contents">
         {#each contents(existing) as item (item.role)}
-          <li><span class="muted">{item.role}</span><span>{nick(item.name)}</span></li>
+          {@const gone = absent(existing, item.name)}
+          <li>
+            <span class="muted">{item.role}</span><span
+              class:gone
+              title={gone ? "Not found: it's unplugged, or its driver isn't in this profile. If you don't use it, press Save current to take it out." : undefined}
+              >{nick(item.name)}{gone ? ' (not found)' : ''}</span
+            >
+          </li>
         {/each}
         <li>
           <span class="muted">Guiding</span><span
@@ -195,6 +206,9 @@
     display: grid;
     grid-template-columns: 90px minmax(0, 1fr);
     gap: 8px;
+  }
+  .gone {
+    color: var(--danger);
   }
   .drivers {
     overflow-wrap: anywhere;

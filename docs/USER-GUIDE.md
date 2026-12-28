@@ -185,7 +185,9 @@ Bluetooth, and which mount), and the guider (NOVA's or PHD2) with its guide came
 **None**, to leave a role empty instead of taking the first device found. Type a name and press **Save**; **Save current**
 updates the profile shown with what's in use now. Picking a profile while equipment is disconnected loads it: the
 drivers it needs start, the rest are stopped, and the devices are chosen, ready for **Connect equipment**. To go back
-to the profile already in use (after starting other drivers, say), open it and press **Load again**.
+to the profile already in use (after starting other drivers, say), open it and press **Load again**. Removing a driver
+in Drivers… sets the roles that used its devices to None. A device marked **(not found)** in the profile in use is
+unplugged, or its driver isn't in the profile: if you don't use it, **Save current** takes it out.
 
 A mount or other serial device that isn't on the port its driver expects (it was plugged in after INDI started,
 say, or came up as `/dev/ttyACM0` rather than `/dev/ttyUSB0`) still connects: when connecting fails, NOVA rescans
@@ -821,7 +823,8 @@ NOVA works with an observatory's **roof** and **weather station** through INDI: 
 Simulator, rolloffino, the Universal RoR and others, which open by unparking and close by parking), or a dome's
 shutter (NOVA doesn't turn a dome to follow the telescope). For the weather, any INDI weather station or safety
 monitor: a rain or cloud sensor, OpenWeatherMap, Weather Watcher, the weather safety proxy. Start their drivers in
-**Drivers…** like any other.
+**Drivers…** like any other. Some mounts' drivers (OnStep's, for one) offer weather too, with or without sensors, so
+**Automatic** never picks a mount: if yours has weather sensors, choose it yourself.
 
 The **Observatory** box in the left column (**Roof** among the icons in the compact layout) shows both:
 

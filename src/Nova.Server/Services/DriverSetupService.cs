@@ -74,7 +74,7 @@ public sealed partial class DriverSetupService(EquipmentService equipment, IOpti
     }
 
     /// <summary>Saves the chosen drivers and starts or stops them now when indiserver allows it.</summary>
-    public async Task<DriverChange> ApplyAsync(IReadOnlyList<string> drivers, CancellationToken ct)
+    public async Task<DriverChange> ApplyAsync(IReadOnlyList<string> drivers, CancellationToken ct, bool forgetDevices = true)
     {
         if (!Applicable) throw new InvalidOperationException(NotApplicable);
         var wanted = drivers.Select(d => d.Trim()).Where(d => d.Length > 0).Distinct().ToList();
@@ -86,6 +86,9 @@ public sealed partial class DriverSetupService(EquipmentService equipment, IOpti
             var before = SelectedDrivers(out _);
             Save(wanted);
             log.Info($"Drivers saved to {EnvFile}: {(wanted.Count == 0 ? "none" : string.Join(" ", wanted))}");
+
+            // Before they stop, while it's still known which devices are theirs.
+            if (forgetDevices) equipment.ForgetDevicesOf(before.Where(d => !wanted.Contains(d)).ToList());
 
             var missing = wanted.Where(d => !IsInstalled(d)).ToList();
             var toStart = wanted.Where(d => !before.Contains(d) && IsInstalled(d)).ToList();
@@ -149,6 +152,21 @@ public sealed partial class DriverSetupService(EquipmentService equipment, IOpti
 
     /// <summary>The pause between stopping and starting a driver when restarting it.</summary>
     public TimeSpan RestartPause { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Whether a chosen device that isn't there now belongs to a driver that isn't chosen any more, rather than being
+    /// unplugged. For a device whose driver was never seen: it does if every chosen driver is showing a device, as a
+    /// driver showing none may be the one waiting for it.
+    /// </summary>
+    public bool IsLeftOver(string device)
+    {
+        if (!Applicable || equipment.Provider.Devices.Any(d => d.Name == device)) return false;
+        var selected = SelectedDrivers(out var problem);
+        if (problem is not null || selected.Count == 0) return false;
+        if (equipment.DriverOf(device) is { } driver) return !selected.Contains(driver);
+        var running = Running();
+        return selected.All(running.ContainsKey);
+    }
 
     // ---- indi.env ----
 

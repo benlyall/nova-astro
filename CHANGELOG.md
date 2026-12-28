@@ -4,8 +4,17 @@ What changed in each release. The newest is first. A release's section here beco
 
 ## [Unreleased]
 
+### Changed
+
+- **Weather station:** **Automatic** no longer picks a mount whose driver also offers weather (OnStep's does, with or
+  without sensors). If your mount does have weather sensors, choose it in the Observatory box.
+
 ### Fixed
 
+- **Equipment from drivers you've removed:** removing a driver in Drivers… now sets the roles that used its devices to
+  None, so NOVA doesn't go on looking for them, and saving a profile leaves them out. In the profile in use, a device
+  that isn't there says **(not found)**; press **Save current** to take out one whose driver is gone. A device that's
+  only unplugged stays.
 - **Setting up on Arch when PHD2 doesn't build:** `nova setup` stopped there, before installing NOVA (with wxWidgets
   3.4, say). It now carries on without PHD2, says so at the end, and tries it again the next time you run it.
 

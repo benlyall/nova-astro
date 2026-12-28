@@ -15,6 +15,14 @@ public sealed record EquipmentSelection(
     string? FlatPanel = null, string? Roof = null, string? Weather = null)
 {
     public const string None = "(none)";
+
+    /// <summary>The same choices with each named device put through <paramref name="change"/> (not automatic or none).</summary>
+    public EquipmentSelection Replace(Func<string, string> change)
+    {
+        string? Changed(string? name) => name is null or None ? name : change(name);
+        return new(Changed(Camera), Changed(Mount), Changed(Focuser), Changed(FilterWheel), Changed(Rotator),
+            Changed(FlatPanel), Changed(Roof), Changed(Weather));
+    }
 }
 
 /// <summary>
@@ -40,6 +48,10 @@ public sealed class EquipmentService : IAsyncDisposable
     private HashSet<string> _present = new(StringComparer.Ordinal);
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal); // every device seen since NOVA started
     private readonly HashSet<string> _connecting = new(StringComparer.Ordinal);
+    // The INDI driver behind each device ever seen, kept across restarts: it tells a device that's unplugged (its
+    // driver still runs) from one whose driver was taken away.
+    private readonly string _driversFile;
+    private readonly Dictionary<string, string> _driverOf;
     private static readonly TimeSpan ReappearSettleTime = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RetryConnectTime = TimeSpan.FromSeconds(5);
 
@@ -47,6 +59,8 @@ public sealed class EquipmentService : IAsyncDisposable
     {
         _log = log;
         var o = options.Value;
+        _driversFile = Path.Combine(o.ResolveConfigDirectory(), "device-drivers.json");
+        _driverOf = LoadDrivers();
         Provider = o.Backend.Equals("Indi", StringComparison.OrdinalIgnoreCase)
             ? new IndiEquipmentProvider(o.IndiHost, o.IndiPort, o.IndiControlFifo)
             : new SimulatorProvider();
@@ -131,6 +145,9 @@ public sealed class EquipmentService : IAsyncDisposable
             if (device is null && (RequiredKinds.Contains(kind) || chosen is not null))
                 _log.Warn(chosen is null ? $"No {Label(kind)} found" : $"{Capitalized(kind)} '{chosen}' not found");
         }
+        if (Selection.Weather is null && Weather is null
+            && VisibleDevices.FirstOrDefault(d => d.Kinds.Contains(DeviceKind.Weather)) is { } mount)
+            _log.Info($"{mount.Name} can report the weather too. If it has weather sensors, choose it as the weather station.");
     }
 
     /// <summary>Disconnects the selected devices. The INDI server connection stays up.</summary>
@@ -214,6 +231,33 @@ public sealed class EquipmentService : IAsyncDisposable
         Focuser?.Name ?? Selection.Focuser ?? EquipmentSelection.None, FilterWheel?.Name ?? Selection.FilterWheel ?? EquipmentSelection.None,
         Rotator?.Name ?? Selection.Rotator ?? EquipmentSelection.None, FlatPanel?.Name ?? Selection.FlatPanel ?? EquipmentSelection.None,
         Roof?.Name ?? Selection.Roof ?? EquipmentSelection.None, Weather?.Name ?? Selection.Weather ?? EquipmentSelection.None);
+
+    /// <summary>The INDI driver behind a device, there now or seen before; null when unknown.</summary>
+    public string? DriverOf(string device)
+    {
+        if (Provider.Drivers?.DriverOf(device) is { } running) return running;
+        lock (_devicesLock) return _driverOf.GetValueOrDefault(device);
+    }
+
+    /// <summary>
+    /// These drivers are being taken away: roles set to one of their devices become None, so NOVA doesn't go on looking
+    /// for it. Not automatic, which could quietly take another camera (the guide camera, say).
+    /// </summary>
+    public void ForgetDevicesOf(IReadOnlyCollection<string> drivers)
+    {
+        var gone = new List<string>();
+        var selection = Selection.Replace(name =>
+        {
+            if (DriverOf(name) is not { } driver || !drivers.Contains(driver)) return name;
+            gone.Add(name);
+            return EquipmentSelection.None;
+        });
+        if (gone.Count == 0) return;
+        Selection = selection;
+        SaveSelection();
+        _log.Info($"No longer chosen, as the driver was removed: {string.Join(", ", gone.Distinct())}");
+        DevicesChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <summary>
     /// Puts back a saved choice (an equipment profile). Unlike <see cref="SelectAsync"/> the devices needn't be there
@@ -406,7 +450,9 @@ public sealed class EquipmentService : IAsyncDisposable
         var visible = VisibleDevices;
         if (selected == EquipmentSelection.None) return null;
         if (selected is not null) return visible.Any(d => d.Name == selected) ? get(selected) : null;
-        var first = visible.FirstOrDefault(d => d.Kinds.Contains(kind));
+        // Some mounts' drivers (OnStep's) offer weather whether or not there's a sensor: only by choice, not automatically.
+        var first = visible.FirstOrDefault(d => d.Kinds.Contains(kind)
+                                                && !(kind == DeviceKind.Weather && d.Kinds.Contains(DeviceKind.Mount)));
         return first is null ? null : get(first.Name);
     }
 
@@ -446,6 +492,7 @@ public sealed class EquipmentService : IAsyncDisposable
         var current = Provider.Devices.Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
         List<string> appeared, vanished;
         HashSet<string> returning;
+        LearnDrivers(current);
         lock (_devicesLock)
         {
             appeared = current.Except(_present).ToList();
@@ -501,6 +548,45 @@ public sealed class EquipmentService : IAsyncDisposable
 
     private bool IsChosen(string name) =>
         SelectableKinds.Any(kind => name == (Chosen(kind) ?? DeviceFor(kind)?.Name));
+
+    private void LearnDrivers(IEnumerable<string> devices)
+    {
+        if (Provider.Drivers is not { } control) return;
+        lock (_devicesLock)
+        {
+            var learned = false;
+            foreach (var device in devices)
+            {
+                if (control.DriverOf(device) is not { } driver || _driverOf.GetValueOrDefault(device) == driver) continue;
+                _driverOf[device] = driver;
+                learned = true;
+            }
+            if (!learned) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_driversFile)!);
+                File.WriteAllText(_driversFile, JsonSerializer.Serialize(_driverOf));
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Could not save {_driversFile}: {ex.Message}");
+            }
+        }
+    }
+
+    private Dictionary<string, string> LoadDrivers()
+    {
+        try
+        {
+            if (File.Exists(_driversFile))
+                return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(_driversFile)) ?? [];
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Ignoring unreadable {_driversFile}: {ex.Message}");
+        }
+        return [];
+    }
 
     private EquipmentSelection LoadSelection()
     {

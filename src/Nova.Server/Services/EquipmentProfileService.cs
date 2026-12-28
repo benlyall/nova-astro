@@ -65,7 +65,10 @@ public sealed class EquipmentProfileService
         var bt = _bluetooth.Status;
         var mount = bt.Applicable || bt.Enabled ? new MountConnectionSetting(bt.Enabled, bt.Mount, bt.Address) : null;
         var guideCamera = _guider.Backend == "nova" ? _novaGuider.Camera?.Name ?? _novaGuider.Settings.Camera : null;
-        return new EquipmentProfile(name, _equipment.InUse, drivers, mount, _guider.Backend, guideCamera);
+        // A device chosen once, whose driver has been removed since, isn't part of this setup.
+        if (guideCamera is not null && _drivers.IsLeftOver(guideCamera)) guideCamera = null;
+        var devices = _equipment.InUse.Replace(d => _drivers.IsLeftOver(d) ? EquipmentSelection.None : d);
+        return new EquipmentProfile(name, devices, drivers, mount, _guider.Backend, guideCamera);
     }
 
     /// <summary>
@@ -111,18 +114,22 @@ public sealed class EquipmentProfileService
         {
             if (profile.Drivers is { } drivers && _drivers.Applicable)
             {
-                var change = await _drivers.ApplyAsync(drivers, ct);
+                var change = await _drivers.ApplyAsync(drivers, ct, forgetDevices: false); // the profile's own devices follow
                 if (change.Missing.Count > 0) _log.Warn($"Profile '{name}': not installed: {string.Join(", ", change.Missing)}");
             }
             if (profile.MountConnection is { } mount && (!mount.Bluetooth || mount.Mount is not null || mount.Address is not null))
                 await _bluetooth.SetAsync(mount.Bluetooth, mount.Mount, mount.Address, ct);
-            _equipment.RestoreSelection(profile.Devices);
+            // Profiles saved by older versions can name devices whose driver they don't have: leave those roles empty.
+            var devices = profile.Drivers is { } own && _drivers.Applicable
+                ? profile.Devices.Replace(d => _equipment.DriverOf(d) is { } driver && !own.Contains(driver) ? EquipmentSelection.None : d)
+                : profile.Devices;
+            _equipment.RestoreSelection(devices);
             if (profile.Guider != _guider.Backend) await _guider.SetBackendAsync(profile.Guider, ct);
             if (profile.GuideCamera is { } guideCamera && _novaGuider.Settings.Camera != guideCamera)
                 _novaGuider.UpdateSettings(_novaGuider.Settings with { Camera = guideCamera });
             lock (_sync) _saved = _saved with { Active = name };
             Write();
-            _log.Info($"Equipment profile '{name}' loaded: {Describe(profile.Devices)}. Connect equipment to connect them.");
+            _log.Info($"Equipment profile '{name}' loaded: {Describe(devices)}. Connect equipment to connect them.");
         }
         finally
         {
