@@ -749,7 +749,9 @@ Without imagery the chart draws catalogue stars.
 
 ![The Plan tab: M 31 then M 33](images/desktop-plan.webp)
 
-The **Plan** tab runs a night's imaging unattended, for one target or several in turn:
+The **Plan** tab runs a night's imaging unattended, for one target or several in turn. Each target is a card in its
+own colour, saying when it runs, its frames and how long they take; **Change** opens one to edit. *Start*, *Between
+frames* and *At the end* are for the whole night, and say what they're set to until you open them:
 
 1. **Start:** cool the camera. With a roof, open it (once the weather is safe) and unpark the mount, see
    [Roof and weather](#roof-and-weather). Then for each target: wait for its *start after* time and until it's above
@@ -773,6 +775,12 @@ The **Plan** tab runs a night's imaging unattended, for one target or several in
 
 **Live stack** on a target's *Frames* line stacks its light frames as they come, to watch it build up in the Image
 tab, and saves the stack in its `Stacked` folder when the target ends (see [Live stacking](#live-stacking)).
+
+**Imaging presets:** **Preset ▾** beside a target's frames keeps sets of frames you use often. Set the frames up once and
+choose *Save these frames as a preset…*; then pick it on any other target to fill in its frames, and **Use for all
+targets** if the whole plan should have them (**Undo** puts the old ones back). Only the frames and their order change.
+Saving under a name you've already used replaces that preset. Editing a target's frames afterwards doesn't change the
+preset.
 
 **The night ends** at astronomical dawn unless you choose otherwise (At the end → *Stop the night at*: nautical
 dawn, sunrise, a set time, or never). From then no frame is started that wouldn't finish in time, targets still to

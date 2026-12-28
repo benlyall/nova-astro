@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import TimeInput from './TimeInput.svelte'
   import { clockHM } from '../lib/clock'
   import { ask } from '../lib/confirm.svelte'
@@ -6,10 +7,13 @@
   import { currentWheel } from '../lib/filters'
   import { act, nova } from '../lib/state.svelte'
   import { sequenceInbox } from '../lib/inbox.svelte'
-  import type { Sequence, SequenceRow, SequenceTargetPlan } from '../lib/types'
+  import { duration, enabledTotals, sentence } from '../lib/plan'
+  import { formatTimeOfDay } from '../lib/clock'
+  import type { ImagingPreset, Sequence, SequenceRow, SequenceTargetPlan } from '../lib/types'
   import SequenceTargetCard from './SequenceTargetCard.svelte'
   import FlatsDialog from './FlatsDialog.svelte'
   import OpenPlanDialog from './OpenPlanDialog.svelte'
+  import PlanSection from './PlanSection.svelte'
 
   let flatsOpen = $state(false)
 
@@ -127,18 +131,102 @@
 
   // Totals for the enabled rows; ~3 s per frame of download/save overhead is a fair first guess.
   const totals = $derived.by(() => {
-    const rows = targets.flatMap((t) => t.rows).filter((r) => r.enabled)
-    const frames = rows.reduce((n, r) => n + (r.count || 0), 0)
-    const seconds = rows.reduce((n, r) => n + (r.count || 0) * (r.exposureSeconds || 0), 0)
+    const { frames, seconds } = enabledTotals(targets.flatMap((t) => t.rows))
     return { frames, seconds, estimate: seconds + frames * 3 }
   })
 
-  function duration(seconds: number): string {
-    if (seconds < 60) return `${Math.round(seconds)} s`
-    const h = Math.floor(seconds / 3600)
-    const m = Math.round((seconds % 3600) / 60)
-    return h > 0 ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`
+  // One part is open to change at a time: a target (by its place in the list) or a group of settings. The rest say
+  // what they are in a line or two.
+  type Part = number | 'start' | 'between' | 'end' | null
+  const unnamed = (t: SequenceTargetPlan) => t.target != null && !t.target.name && !t.target.ra && !t.target.dec
+  const firstPart = (): Part => (plan.targets?.length === 1 && unnamed(plan.targets[0]) ? 0 : null)
+  let openPart = $state<Part>(firstPart())
+  const toggle = (part: Part) => (openPart = openPart === part ? null : part)
+  // While it runs, the target being imaged opens as its turn comes (but never over settings being changed).
+  const imaging = $derived(running && progress ? (status?.currentTarget ?? null) : null)
+  $effect(() => {
+    const now = imaging
+    if (now != null && now >= 0 && typeof untrack(() => openPart) !== 'string') openPart = now
+  })
+
+  const startSummary = $derived(
+    sentence([
+      plan.start.coolCamera && `cool to ${plan.start.coolTo} °C`,
+      plan.start.centerTarget && 'centre each target',
+      plan.start.centerTarget && plan.start.matchRotation && 'match rotation',
+      plan.start.autofocus && 'autofocus',
+      plan.start.startGuiding ? 'guide' : 'no guiding',
+      hasRoof && plan.start.openRoof && 'open the roof',
+      hasWeather && weather.closeWhenUnsafe && 'close up for unsafe weather',
+    ]),
+  )
+  const refocus = $derived(
+    [
+      plan.autofocus.afterFilterChange && 'when the filter changes',
+      plan.autofocus.temperatureChange && `after ${plan.autofocus.temperatureChange} °C`,
+      plan.autofocus.hfrIncreasePercent && `if HFR gets ${plan.autofocus.hfrIncreasePercent}% worse`,
+      plan.autofocus.everyFrames && `every ${plan.autofocus.everyFrames} frames`,
+    ].filter(Boolean),
+  )
+  const betweenSummary = $derived(
+    sentence([
+      plan.dither.everyFrames ? `dither every ${plan.dither.everyFrames === 1 ? 'frame' : `${plan.dither.everyFrames} frames`}` : 'no dithering',
+      refocus.length ? `refocus ${refocus.join(' or ')}` : 'no refocusing',
+      plan.meridianFlip.enabled ? `flip ${plan.meridianFlip.minutesAfterMeridian} min past the meridian` : 'no meridian flip',
+    ]),
+  )
+  const stopNames: Record<string, string> = {
+    AstronomicalDawn: 'stop at astronomical dawn',
+    NauticalDawn: 'stop at nautical dawn',
+    Sunrise: 'stop at sunrise',
+    Never: 'run until every target is done',
   }
+  const endSummary = $derived(
+    sentence([
+      stopNames[stopKind] ?? `stop at ${formatTimeOfDay(plan.end.stopAt ?? '')}`,
+      plan.end.stopGuiding && 'stop guiding',
+      plan.flats?.enabled && 'take flats',
+      plan.end.warmCamera && 'warm the camera',
+      plan.end.park && 'park the mount',
+      hasRoof && plan.end.closeRoof && 'close the roof',
+    ]),
+  )
+
+  // The preset just used, with every target's frames as they were, to undo it. Gone once the targets change or it starts.
+  type Frames = { rows: SequenceRow[]; order: SequenceTargetPlan['order'] }
+  let applied = $state.raw<{ index: number; name: string; all: boolean; frames: Frames; before: Frames[] } | null>(null)
+  const copyRows = (rows: SequenceRow[]) => ($state.snapshot(rows) as SequenceRow[]).map((r) => ({ ...r }))
+  function setFrames(target: SequenceTargetPlan, { rows, order }: Frames) {
+    target.rows = copyRows(rows)
+    target.order = order
+  }
+  function applyPreset(index: number, preset: ImagingPreset) {
+    const before = targets.map((t) => ({ rows: copyRows(t.rows), order: t.order }))
+    setFrames(targets[index], preset)
+    applied = { index, name: preset.name, all: false, frames: preset, before }
+  }
+  function applyToAll() {
+    if (!applied) return
+    for (const t of targets) setFrames(t, applied.frames)
+    applied = { ...applied, all: true }
+  }
+  function undoPreset() {
+    if (!applied) return
+    const { all, index, before } = applied
+    targets.forEach((t, i) => {
+      if (all || i === index) setFrames(t, before[i])
+    })
+    applied = null
+  }
+  $effect(() => {
+    if (running) applied = null
+  })
+  /** After another plan is put on screen. */
+  function shown() {
+    applied = null
+    openPart = firstPart()
+  }
+
   // Numbers from inputs: empty means "not set" for the optional ones.
   const optional = (value: string) => (value.trim() === '' ? null : Number(value))
   const clock = (iso: string | null) => (iso ? clockHM(iso) : '–')
@@ -157,17 +245,24 @@
       }
     }
     plan.targets = list
+    applied = null
+    openPart = null
   })
 
   // Targets: a new one copies the last one's frames (most nights use the same filters), without coordinates.
   function addTarget() {
     const last = targets.at(-1)
     plan.targets = [...targets, blankTarget(last ? last.rows.map((r) => ({ ...r })) : [blankRow()])]
+    applied = null
+    openPart = plan.targets.length - 1
   }
   async function removeTarget(i: number) {
     const name = targets[i].target?.name || `target ${i + 1}`
-    if (await ask(`Remove ${name} from the plan?`, { message: 'Its frames go with it.', confirm: 'Remove', danger: true }))
+    if (await ask(`Remove ${name} from the plan?`, { message: 'Its frames go with it.', confirm: 'Remove', danger: true })) {
       plan.targets = targets.filter((_, k) => k !== i)
+      applied = null
+      openPart = null
+    }
   }
   function moveTarget(i: number, by: -1 | 1) {
     const j = i + by
@@ -175,6 +270,9 @@
     const next = [...targets]
     ;[next[i], next[j]] = [next[j], next[i]]
     plan.targets = next
+    applied = null
+    if (openPart === i) openPart = j
+    else if (openPart === j) openPart = i
   }
   // A single target may image wherever the scope points (no coordinates).
   function toggleCoordinates(on: boolean) {
@@ -187,6 +285,7 @@
     if (!name) return
     await act(async () => {
       plan = withDefaults(await api.sequenceLoad(name))
+      shown()
       uploadNote = null
     })
   }
@@ -245,6 +344,7 @@
             : `No filter wheel here, so its filters were left out: ${missing.join(', ')}.`,
         )
       plan = read
+      shown()
       uploadNote = notes.join(' ')
     })
   }
@@ -258,6 +358,7 @@
   async function fresh() {
     if (await ask('Start a new, empty sequence?', { message: 'The current one stays saved if you saved it.', confirm: 'Start new' })) {
       plan = blank()
+      shown()
       uploadNote = null
     }
   }
@@ -428,10 +529,9 @@
     </section>
   {/if}
 
-  <div class="editor" class:locked={running}>
-    <fieldset disabled={running}>
-      <section>
-        <h3>Start</h3>
+  <div class="editor">
+    <PlanSection title="Start" summary={startSummary} open={openPart === 'start'} ontoggle={() => toggle('start')}>
+      <fieldset disabled={running}>
         <div class="checks">
           <label class="check">
             <input type="checkbox" bind:checked={plan.start.coolCamera} /> Cool to
@@ -477,171 +577,162 @@
             </label>
           {/if}
         </div>
-      </section>
-    </fieldset>
+      </fieldset>
+    </PlanSection>
 
-    <section>
+    <section class="targets">
       <h3>
-        Targets
-        <span class="muted totals">
-          {targets.length} target{targets.length === 1 ? '' : 's'}, {totals.frames} frames, {duration(totals.seconds)} of exposure. About
-          {duration(totals.estimate)} in all.
-        </span>
+        {targets.length} target{targets.length === 1 ? '' : 's'}
+        <span class="muted totals">{totals.frames} frames, about {duration(totals.estimate)} in all</span>
       </h3>
-      {#if targets.length === 1}
-        <label class="check coords">
-          <input
-            type="checkbox"
-            checked={!!targets[0].target}
-            disabled={running}
-            onchange={(e) => toggleCoordinates(e.currentTarget.checked)}
-          /> Go to a target (untick to image wherever the scope points)
-        </label>
-      {/if}
-      <div class="targets">
-        {#each targets as _, i (i)}
-          <SequenceTargetCard
-            bind:plan={plan.targets![i]}
-            index={i}
-            count={targets.length}
-            {running}
-            progress={progress?.[i] ?? null}
-            current={running && status?.currentTarget === i}
-            {filters}
-            onremove={() => removeTarget(i)}
-            onmove={(by) => moveTarget(i, by)}
-            oncount={(row, n) => changeCount(i, row, n)}
-          />
-        {/each}
-      </div>
+      {#each targets as _, i (i)}
+        <SequenceTargetCard
+          bind:plan={plan.targets![i]}
+          index={i}
+          count={targets.length}
+          {running}
+          progress={progress?.[i] ?? null}
+          current={imaging === i}
+          {filters}
+          open={openPart === i}
+          applied={applied?.index === i ? applied : null}
+          ontoggle={() => toggle(i)}
+          onpointing={toggleCoordinates}
+          onapply={(preset) => applyPreset(i, preset)}
+          onapplyall={applyToAll}
+          onundo={undoPreset}
+          ondismiss={() => (applied = null)}
+          onremove={() => removeTarget(i)}
+          onmove={(by) => moveTarget(i, by)}
+          oncount={(row, n) => changeCount(i, row, n)}
+        />
+      {/each}
       <div class="row">
         <button class="secondary small" disabled={running || (targets.length === 1 && !targets[0].target)} onclick={addTarget}
           >+ Target</button
         >
         <span class="muted small">Targets run in order. Each can wait for a start time or altitude, and stop at a time.</span>
       </div>
-      {#if running}<p class="muted small">While it runs, you can change the counts, when to refocus and the end of the night; the rest is locked.</p>{/if}
+      {#if running}<p class="muted small note">While it runs, you can change the counts, when to refocus and the end of the night; the rest is locked.</p>{/if}
     </section>
 
-    <fieldset>
-      <div class="two">
-        <!-- What happens between frames, as one group. -->
-        <div class="group">
-        <fieldset class="lock" disabled={running}>
-        <section>
-          <h3>Dither</h3>
-          <div class="checks">
-            <label class="check">
-              Every <input class="tiny" type="number" min="0" bind:value={plan.dither.everyFrames} /> frames
-              <span class="muted">(0 = off)</span>
-            </label>
-            <label class="check">By <input class="tiny" type="number" min="0.5" step="0.5" bind:value={plan.dither.pixels} /> px</label>
-            <label class="check"><input type="checkbox" bind:checked={plan.dither.raOnly} /> RA only</label>
-          </div>
-        </section>
-        </fieldset>
-
-        <section>
-          <h3>Refocus when</h3>
-          <div class="checks">
-            <label class="check" title="Not needed with filter offsets on (Focuser panel): each filter change then moves the focuser by the known difference"><input type="checkbox" bind:checked={plan.autofocus.afterFilterChange} /> the filter changes</label>
-            <label class="check">
-              temperature moves
-              <input
-                class="tiny"
-                type="number"
-                step="0.5"
-                value={plan.autofocus.temperatureChange ?? ''}
-                oninput={(e) => (plan.autofocus.temperatureChange = optional(e.currentTarget.value))}
-              /> °C
-            </label>
-            <label class="check">
-              HFR gets
-              <input
-                class="tiny"
-                type="number"
-                step="5"
-                value={plan.autofocus.hfrIncreasePercent ?? ''}
-                oninput={(e) => (plan.autofocus.hfrIncreasePercent = optional(e.currentTarget.value))}
-              /> % worse
-            </label>
-            <label class="check">
-              every
-              <input
-                class="tiny"
-                type="number"
-                min="1"
-                value={plan.autofocus.everyFrames ?? ''}
-                oninput={(e) => (plan.autofocus.everyFrames = optional(e.currentTarget.value))}
-              /> frames
-            </label>
-            <span class="muted small">Leave a box empty to turn that trigger off.</span>
-          </div>
-        </section>
-
-        <fieldset class="lock" disabled={running}>
-        <section>
-          <h3>
-            <label class="check"><input type="checkbox" bind:checked={plan.meridianFlip.enabled} /> Meridian flip</label>
-          </h3>
-          {#if plan.meridianFlip.enabled}
-            <div class="checks">
-              <label class="check" title="Flip once the target is this far past the meridian">
-                Flip <input class="tiny" type="number" min="0" step="1" bind:value={plan.meridianFlip.minutesAfterMeridian} /> min after
-                the meridian
-              </label>
-              <label class="check" title="Don't start a frame that would still be running this long after the meridian: wait for the flip instead. Keep it within what your mount can track past the meridian.">
-                Frames may run until <input class="tiny" type="number" min="0" step="1" bind:value={plan.meridianFlip.maxMinutesAfterMeridian} /> min
-                after
-              </label>
-              <label class="check"><input type="checkbox" bind:checked={plan.meridianFlip.recenter} /> Re-centre after the flip</label>
-              <label class="check"><input type="checkbox" bind:checked={plan.meridianFlip.autofocusAfter} /> Autofocus after the flip</label>
-            </div>
-          {:else}
-            <p class="muted small">Off: for fork or alt-az mounts, or targets that won't reach the meridian.</p>
-          {/if}
-        </section>
-        </fieldset>
-        </div>
-
-        <section class="end">
-          <h3>At the end</h3>
-          <label class="night-end" title="Every target stops then (no frame is started that would run past it), and the steps below run. Dawn needs your site, in the Mount panel.">
-            Stop the night at
-            <select value={stopKind} onchange={(e) => setStopKind(e.currentTarget.value)}>
-              <option value="AstronomicalDawn">astronomical dawn</option>
-              <option value="NauticalDawn">nautical dawn</option>
-              <option value="Sunrise">sunrise</option>
-              <option value="time">a set time</option>
-              <option value="Never">never</option>
-            </select>
-            {#if stopKind === 'time'}
-              <TimeInput value={plan.end.stopAt ?? null} onchange={(v) => (plan.end.stopAt = v ?? '05:00')} />
-            {/if}
+    <PlanSection title="Between frames" summary={betweenSummary} open={openPart === 'between'} ontoggle={() => toggle('between')}>
+      <!-- What happens between frames, as one group. -->
+      <div class="group">
+      <fieldset class="lock" disabled={running}>
+      <section>
+        <h3>Dither</h3>
+        <div class="checks">
+          <label class="check">
+            Every <input class="tiny" type="number" min="0" bind:value={plan.dither.everyFrames} /> frames
+            <span class="muted">(0 = off)</span>
           </label>
+          <label class="check">By <input class="tiny" type="number" min="0.5" step="0.5" bind:value={plan.dither.pixels} /> px</label>
+          <label class="check"><input type="checkbox" bind:checked={plan.dither.raOnly} /> RA only</label>
+        </div>
+      </section>
+      </fieldset>
+
+      <section>
+        <h3>Refocus when</h3>
+        <div class="checks">
+          <label class="check" title="Not needed with filter offsets on (Focuser panel): each filter change then moves the focuser by the known difference"><input type="checkbox" bind:checked={plan.autofocus.afterFilterChange} /> the filter changes</label>
+          <label class="check">
+            temperature moves
+            <input
+              class="tiny"
+              type="number"
+              step="0.5"
+              value={plan.autofocus.temperatureChange ?? ''}
+              oninput={(e) => (plan.autofocus.temperatureChange = optional(e.currentTarget.value))}
+            /> °C
+          </label>
+          <label class="check">
+            HFR gets
+            <input
+              class="tiny"
+              type="number"
+              step="5"
+              value={plan.autofocus.hfrIncreasePercent ?? ''}
+              oninput={(e) => (plan.autofocus.hfrIncreasePercent = optional(e.currentTarget.value))}
+            /> % worse
+          </label>
+          <label class="check">
+            every
+            <input
+              class="tiny"
+              type="number"
+              min="1"
+              value={plan.autofocus.everyFrames ?? ''}
+              oninput={(e) => (plan.autofocus.everyFrames = optional(e.currentTarget.value))}
+            /> frames
+          </label>
+          <span class="muted small">Leave a box empty to turn that trigger off.</span>
+        </div>
+      </section>
+
+      <fieldset class="lock" disabled={running}>
+      <section>
+        <h3>
+          <label class="check"><input type="checkbox" bind:checked={plan.meridianFlip.enabled} /> Meridian flip</label>
+        </h3>
+        {#if plan.meridianFlip.enabled}
           <div class="checks">
-            <label class="check"><input type="checkbox" bind:checked={plan.end.stopGuiding} /> Stop guiding</label>
-            <label class="check"><input type="checkbox" bind:checked={plan.end.warmCamera} /> Warm the camera</label>
-            <label class="check"><input type="checkbox" bind:checked={plan.end.park} /> Park the mount</label>
-            {#if hasRoof}
-              <label class="check" title="Last of all: park the mount (even with Park the mount off), then close the roof.">
-                <input type="checkbox" bind:checked={plan.end.closeRoof} /> Close the roof
-              </label>
-            {/if}
-            <label
-              class="check"
-              title="With your flat panel, put on by hand when NOVA asks: before the camera is turned for a target with a different rotation (skipped if nobody comes within 20 minutes), and at the end, after parking and before warming the camera (NOVA waits for you). Uses the Flats… settings."
-            >
-              <input
-                type="checkbox"
-                checked={plan.flats?.enabled ?? false}
-                onchange={(e) => (plan.flats = { enabled: e.currentTarget.checked })}
-              /> Flats (before turning the camera, and at the end)
+            <label class="check" title="Flip once the target is this far past the meridian">
+              Flip <input class="tiny" type="number" min="0" step="1" bind:value={plan.meridianFlip.minutesAfterMeridian} /> min after
+              the meridian
             </label>
+            <label class="check" title="Don't start a frame that would still be running this long after the meridian: wait for the flip instead. Keep it within what your mount can track past the meridian.">
+              Frames may run until <input class="tiny" type="number" min="0" step="1" bind:value={plan.meridianFlip.maxMinutesAfterMeridian} /> min
+              after
+            </label>
+            <label class="check"><input type="checkbox" bind:checked={plan.meridianFlip.recenter} /> Re-centre after the flip</label>
+            <label class="check"><input type="checkbox" bind:checked={plan.meridianFlip.autofocusAfter} /> Autofocus after the flip</label>
           </div>
-        </section>
+        {:else}
+          <p class="muted small">Off: for fork or alt-az mounts, or targets that won't reach the meridian.</p>
+        {/if}
+      </section>
+      </fieldset>
       </div>
-    </fieldset>
+
+    </PlanSection>
+
+    <PlanSection title="At the end" summary={endSummary} open={openPart === 'end'} ontoggle={() => toggle('end')}>
+      <label class="night-end" title="Every target stops then (no frame is started that would run past it), and the steps below run. Dawn needs your site, in the Mount panel.">
+        Stop the night at
+        <select value={stopKind} onchange={(e) => setStopKind(e.currentTarget.value)}>
+          <option value="AstronomicalDawn">astronomical dawn</option>
+          <option value="NauticalDawn">nautical dawn</option>
+          <option value="Sunrise">sunrise</option>
+          <option value="time">a set time</option>
+          <option value="Never">never</option>
+        </select>
+        {#if stopKind === 'time'}
+          <TimeInput value={plan.end.stopAt ?? null} onchange={(v) => (plan.end.stopAt = v ?? '05:00')} />
+        {/if}
+      </label>
+      <div class="checks">
+        <label class="check"><input type="checkbox" bind:checked={plan.end.stopGuiding} /> Stop guiding</label>
+        <label class="check"><input type="checkbox" bind:checked={plan.end.warmCamera} /> Warm the camera</label>
+        <label class="check"><input type="checkbox" bind:checked={plan.end.park} /> Park the mount</label>
+        {#if hasRoof}
+          <label class="check" title="Last of all: park the mount (even with Park the mount off), then close the roof.">
+            <input type="checkbox" bind:checked={plan.end.closeRoof} /> Close the roof
+          </label>
+        {/if}
+        <label
+          class="check"
+          title="With your flat panel, put on by hand when NOVA asks: before the camera is turned for a target with a different rotation (skipped if nobody comes within 20 minutes), and at the end, after parking and before warming the camera (NOVA waits for you). Uses the Flats… settings."
+        >
+          <input
+            type="checkbox"
+            checked={plan.flats?.enabled ?? false}
+            onchange={(e) => (plan.flats = { enabled: e.currentTarget.checked })}
+          /> Flats (before turning the camera, and at the end)
+        </label>
+      </div>
+    </PlanSection>
   </div>
 
   <div class="run">
@@ -823,17 +914,6 @@
     align-items: center;
     gap: 10px;
   }
-  .totals {
-    text-transform: none;
-    letter-spacing: 0;
-    font-weight: normal;
-  }
-  .grid.target {
-    display: grid;
-    grid-template-columns: 1.4fr 1fr 1fr auto;
-    gap: 8px;
-    align-items: end;
-  }
   label {
     display: grid;
     gap: 2px;
@@ -866,61 +946,46 @@
     flex-wrap: wrap;
     gap: 8px 18px;
   }
-  .two {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 14px;
-    align-items: start;
-  }
-  /* Dither, refocus and the meridian flip: a shaded box, so they read as one group of between-frames settings. */
   .group {
-    flex: 3 1 520px;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
     gap: 14px;
-    padding: 10px 12px;
-    border-radius: var(--radius);
-    background: color-mix(in srgb, var(--text) 4%, transparent);
-    border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
   }
-  .end {
-    flex: 1 1 200px;
-    padding: 10px 0;
+  .targets {
+    display: grid;
+    gap: 14px;
   }
-  .two .checks {
+  h3 .totals {
+    font-size: var(--fs-label);
+    font-weight: normal;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  section.targets > h3 {
+    align-items: baseline;
+    margin: 4px 0 -4px;
+    font-size: var(--fs-body);
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--text);
+  }
+  .note {
+    margin: 0;
+  }
+  .group .checks {
     flex-direction: column;
   }
   .tiny {
     width: 64px;
   }
-  .buttons {
-    display: flex;
-    gap: 6px;
-  }
   .small {
     font-size: var(--fs-label);
-  }
-  .row-buttons {
-    white-space: nowrap;
-  }
-  .icon {
-    padding: 1px 6px;
-    background: none;
-    border: 1px solid var(--panel-border);
-    color: var(--muted);
-  }
-  .targets {
-    display: grid;
-    gap: 10px;
-  }
-  .coords {
-    margin-bottom: 8px;
   }
   .row {
     display: flex;
     align-items: center;
     gap: 14px;
-    margin-top: 8px;
   }
   .run {
     display: flex;
@@ -933,8 +998,5 @@
   }
   .spacer {
     flex: 1;
-  }
-  .locked {
-    opacity: 0.85;
   }
 </style>

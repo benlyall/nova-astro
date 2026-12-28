@@ -1054,6 +1054,19 @@ public static class NovaApi
                 sequencer.Delete(request.Name);
                 return Task.CompletedTask;
             }));
+        api.MapGet("/imaging-presets", (ImagingPresetService presets) => Results.Json(presets.All, Sequence.Json));
+        api.MapPost("/imaging-presets", (ImagingPreset preset, ImagingPresetService presets) =>
+            BadRequestOnArgument(() =>
+            {
+                presets.Save(preset);
+                return Task.CompletedTask;
+            }));
+        api.MapPost("/imaging-presets/delete", (SequenceNameRequest request, ImagingPresetService presets) =>
+            BadRequestOnArgument(() =>
+            {
+                presets.Delete(request.Name);
+                return Task.CompletedTask;
+            }));
         // A plan as a file: made from what's on the page, and read back (checked, but neither saved nor started).
         api.MapPost("/sequences/export", (Sequence sequence) =>
         {

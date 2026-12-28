@@ -1,4 +1,4 @@
-import type { ClockStatus, UpdateStatus, TerminalStatus, HotspotSettings, HotspotStatus, WebcamControls, WebcamSettings, WebcamStatus, SystemStats, GuideLogFile, AltitudeCurve, SkyField, SolvedFrame, TargetInfo, TonightFilters, TonightResult, Annotations, AutofocusSettings, MotionDirection, PolarAlignmentSettings, Sequence, CameraSettingsUpdate, DeviceKind, DeviceProperty, FitsHeaderCard, PreviewMode, StarOverlay, FlatsSettings, SolveInfo, DriverSetup, SetupCheck, NotificationSettings, NotificationSettingsView, FolderListing, NovaGuiderSettings, HorizonPoint, HorizonLabel } from './types'
+import type { ImagingPreset, ClockStatus, UpdateStatus, TerminalStatus, HotspotSettings, HotspotStatus, WebcamControls, WebcamSettings, WebcamStatus, SystemStats, GuideLogFile, AltitudeCurve, SkyField, SolvedFrame, TargetInfo, TonightFilters, TonightResult, Annotations, AutofocusSettings, MotionDirection, PolarAlignmentSettings, Sequence, CameraSettingsUpdate, DeviceKind, DeviceProperty, FitsHeaderCard, PreviewMode, StarOverlay, FlatsSettings, SolveInfo, DriverSetup, SetupCheck, NotificationSettings, NotificationSettingsView, FolderListing, NovaGuiderSettings, HorizonPoint, HorizonLabel } from './types'
 
 import { signedOut } from './auth.svelte'
 import { download } from './download'
@@ -222,6 +222,10 @@ export const api = {
   sequenceLive: (autofocus: Sequence['autofocus'], end: Sequence['end']) => post('/api/sequence/live', { autofocus, end }),
   sequenceSkipTarget: () => post('/api/sequence/skip-target'),
   sequenceAbort: () => post('/api/sequence/abort'),
+  imagingPresets: () => get<ImagingPreset[]>('/api/imaging-presets'),
+  /** Replaces a preset of the same name. */
+  saveImagingPreset: (preset: ImagingPreset) => post('/api/imaging-presets', preset),
+  deleteImagingPreset: (name: string) => post('/api/imaging-presets/delete', { name }),
   sequenceSave: (sequence: Sequence) => post('/api/sequences', sequence),
   /** Reads a plan file: checked, but neither saved nor started. */
   sequenceParse: (text: string) => postFor<Sequence>('/api/sequences/parse', { text }),

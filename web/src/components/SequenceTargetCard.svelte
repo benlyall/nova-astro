@@ -1,13 +1,16 @@
 <script lang="ts">
   import TimeInput from './TimeInput.svelte'
   import ExposureInput from './ExposureInput.svelte'
+  import ImagingPresets from './ImagingPresets.svelte'
   import { act, nova } from '../lib/state.svelte'
   import { planner, sequenceInbox } from '../lib/inbox.svelte'
   import { formatDec, formatRa, fromStellarium } from '../lib/stellarium'
   import { stellariumSettings } from '../lib/stellariumSettings.svelte'
-  import type { FrameType, SequenceRow, SequenceTargetPlan } from '../lib/types'
+  import { formatTimeOfDay } from '../lib/clock'
+  import { duration, enabledTotals, targetTint } from '../lib/plan'
+  import type { FrameType, ImagingPreset, SequenceRow, SequenceTargetPlan } from '../lib/types'
 
-  /** One target of the night's plan: what, when, and which frames. */
+  /** One target of the night's plan: what, when, and which frames. Closed it only says so; opened, it can be changed. */
   let {
     plan = $bindable(),
     index,
@@ -16,6 +19,14 @@
     progress,
     current,
     filters,
+    open,
+    applied,
+    ontoggle,
+    onpointing,
+    onapply,
+    onapplyall,
+    onundo,
+    ondismiss,
     onremove,
     onmove,
     oncount,
@@ -28,6 +39,16 @@
     progress: { name: string; state: string; rows: { done: number; count: number; skipped: boolean }[]; note: string | null } | null
     current: boolean
     filters: string[]
+    open: boolean
+    /** The preset just used here (or from here on every target), until dismissed. */
+    applied: { name: string; all: boolean } | null
+    ontoggle: () => void
+    /** Whether to go to a target at all; only a plan's single target can do without. */
+    onpointing: (on: boolean) => void
+    onapply: (preset: ImagingPreset) => void
+    onapplyall: () => void
+    onundo: () => void
+    ondismiss: () => void
     onremove: () => void
     onmove: (by: -1 | 1) => void
     oncount: (row: number, count: number) => void
@@ -43,19 +64,35 @@
     camera?.controls?.iso != null || /DSLR/i.test(camera?.name ?? '') || plan.rows.some((r) => r.iso != null && r.iso !== ''),
   )
 
-  const totals = $derived.by(() => {
-    const rows = plan.rows.filter((r) => r.enabled)
-    const frames = rows.reduce((n, r) => n + (r.count || 0), 0)
-    const seconds = rows.reduce((n, r) => n + (r.count || 0) * (r.exposureSeconds || 0), 0)
-    return { frames, seconds }
-  })
+  const totals = $derived(enabledTotals(plan.rows))
+  const title = $derived(plan.target ? plan.target.name || 'New target' : 'Wherever the scope points')
+  const when = $derived(
+    [
+      plan.startAfter && `from ${formatTimeOfDay(plan.startAfter)}`,
+      plan.stopAt && `until ${formatTimeOfDay(plan.stopAt)}`,
+      plan.minAltitude != null && `above ${plan.minAltitude}°`,
+    ]
+      .filter(Boolean)
+      .join(', '),
+  )
+  const noPosition = $derived(plan.target != null && (!plan.target.ra.trim() || !plan.target.dec.trim()))
 
-  function duration(seconds: number): string {
-    if (seconds < 60) return `${Math.round(seconds)} s`
-    const h = Math.floor(seconds / 3600)
-    const m = Math.round((seconds % 3600) / 60)
-    return h > 0 ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`
-  }
+  // The settings most rows leave alone are out of the way until asked for; what they're set to always shows.
+  let more = $state(false)
+  const extras = $derived.by(() => {
+    const said = (label: string, values: (string | number | null | undefined)[]) => {
+      const set = [...new Set(values.filter((v) => v != null && v !== ''))]
+      return set.length ? `${label}${set.join(' / ')}` : null
+    }
+    return [
+      !dslr && said('gain ', plan.rows.map((r) => r.gain)),
+      !dslr && said('offset ', plan.rows.map((r) => r.offset)),
+      said('bin ', plan.rows.map((r) => r.binning)),
+      said('', plan.rows.map((r) => (r.frameType === 'Light' ? null : r.frameType))),
+    ]
+      .filter(Boolean)
+      .join(', ')
+  })
 
   function blankRow(filter: string | null = null): SequenceRow {
     return { filter, exposureSeconds: 300, count: 25, gain: null, offset: null, binning: null, frameType: 'Light', enabled: true }
@@ -106,26 +143,56 @@
     s === 'Running' ? 'info' : s === 'Done' ? 'ok' : s === 'Skipped' || s === 'Stopped' ? 'danger' : 'muted'
 </script>
 
-<section class="card" class:current>
+<section class="card" class:current style:--tint={targetTint(index)}>
   <header>
     <span class="number">{index + 1}</span>
-    {#if plan.target}
-      <input class="name" placeholder="Target name, e.g. M 31" bind:value={plan.target.name} disabled={running} />
+    {#if open && plan.target}
+      <input class="name" placeholder="Target name, e.g. M 31" bind:value={plan.target.name} disabled={running} aria-label="Target name" />
+      <span class="spacer"></span>
     {:else}
-      <span class="muted">Wherever the scope points</span>
+      <button class="title" aria-expanded={open} onclick={ontoggle}>
+        <b>{title}</b>
+        {#if when}<span class="muted when-text">{when}</span>{/if}
+        {#if noPosition}<span class="warn when-text">no position yet</span>{/if}
+      </button>
     {/if}
     {#if progress && progress.state !== 'Waiting'}
       <span class="badge {stateClass(progress.state)}" title={progress.note ?? ''}>{progress.state}</span>
     {/if}
-    <span class="spacer"></span>
-    {#if count > 1}
+    <span class="time" title="{totals.frames} frames">{duration(totals.seconds)}</span>
+    {#if open && count > 1}
       <button class="icon" title="Move up" disabled={running || index === 0} onclick={() => onmove(-1)}>↑</button>
       <button class="icon" title="Move down" disabled={running || index === count - 1} onclick={() => onmove(1)}>↓</button>
       <button class="icon" title="Remove this target" disabled={running} onclick={onremove}>✕</button>
     {/if}
+    <button class="link" aria-label="{open ? 'Close' : 'Change'} {title}" onclick={ontoggle}>{open ? 'Close' : 'Change'}</button>
   </header>
   {#if progress?.note}<p class="note muted">{progress.note}</p>{/if}
 
+  {#if !open}
+    <div class="chips">
+      {#each plan.rows as row, i (i)}
+        {#if row.enabled}
+          {@const p = progress?.rows[i]}
+          {@const missing = row.filter != null && filters.length > 0 && !filters.includes(row.filter)}
+          <span class="chip" class:warn={missing} title={missing ? `${row.filter} isn't in your filter wheel` : undefined}>
+            <b>{row.filter ?? 'No filter'}</b>
+            {p ? `${p.done}/${p.count}` : row.count} × {row.exposureSeconds} s{p?.skipped ? ', skipped' : ''}
+          </span>
+        {/if}
+      {:else}
+        <span class="warn">No frames yet</span>
+      {/each}
+    </div>
+  {:else}
+  <div class="body">
+  <h4>Where and when</h4>
+  {#if count === 1}
+    <label class="inline">
+      <input type="checkbox" checked={!!plan.target} disabled={running} onchange={(e) => onpointing(e.currentTarget.checked)} />
+      Go to a target (untick to image wherever the scope points)
+    </label>
+  {/if}
   {#if plan.target}
     <div class="grid where">
       <label>RA (J2000) <input class="mono" bind:value={plan.target.ra} placeholder="hh:mm:ss" disabled={running} /></label>
@@ -183,7 +250,7 @@
     </label>
   </div>
 
-  <h4>
+  <h4 class="frames">
     Frames
     <span class="muted totals">{totals.frames} frames, {duration(totals.seconds)} of exposure</span>
     <span class="spacer"></span>
@@ -195,7 +262,16 @@
       <input type="checkbox" checked={plan.liveStack ?? false} disabled={running} onchange={(e) => (plan.liveStack = e.currentTarget.checked)} />
       Live stack
     </label>
+    <ImagingPresets rows={plan.rows} order={plan.order} disabled={running} {onapply} />
   </h4>
+  {#if applied}
+    <p class="applied" role="status">
+      <span class="what">{applied.all ? 'Every target now has the frames of' : 'Frames filled in from'} <b>{applied.name}</b></span>
+      {#if count > 1 && !applied.all}<button class="secondary small" onclick={onapplyall}>Use for all targets</button>{/if}
+      <button class="secondary small" onclick={onundo}>Undo</button>
+      <button class="icon" title="Hide this" aria-label="Hide this" onclick={ondismiss}>✕</button>
+    </p>
+  {/if}
   <div class="table-wrap">
   <table>
     <thead>
@@ -206,14 +282,16 @@
         <th>Count</th>
         {#if dslr}
           <th title="Empty: keep the camera's setting">ISO</th>
-        {:else}
+        {:else if more}
           <th title="Empty: keep the camera's setting">Gain</th>
           <th title="Empty: keep the camera's setting">Offset</th>
         {/if}
-        <th title="Empty: keep the camera's setting">Bin</th>
-        <th>Type</th>
+        {#if more}
+          <th title="Empty: keep the camera's setting">Bin</th>
+          <th>Type</th>
+        {/if}
         <th>Time</th>
-        <th>Done</th>
+        {#if progress}<th>Done</th>{/if}
         <th></th>
       </tr>
     </thead>
@@ -255,7 +333,7 @@
                 {#if row.iso && !isoChoices.includes(row.iso)}<option value={row.iso}>{row.iso}</option>{/if}
               </select>
             </td>
-          {:else}
+          {:else if more}
             <td>
               <input
                 type="number"
@@ -275,24 +353,26 @@
               />
             </td>
           {/if}
-          <td>
-            <input
-              type="number"
-              min="1"
-              max="8"
-              value={row.binning ?? ''}
-              disabled={running}
-              oninput={(e) => (row.binning = optional(e.currentTarget.value))}
-              aria-label="Binning"
-            />
-          </td>
-          <td>
-            <select bind:value={row.frameType} disabled={running} aria-label="Frame type">
-              {#each frameTypes as t (t)}<option>{t}</option>{/each}
-            </select>
-          </td>
-          <td class="mono muted">{duration((row.count || 0) * (row.exposureSeconds || 0))}</td>
-          <td class="mono">{#if p}{p.done}/{p.count}{p.skipped ? ' skipped' : ''}{/if}</td>
+          {#if more}
+            <td>
+              <input
+                type="number"
+                min="1"
+                max="8"
+                value={row.binning ?? ''}
+                disabled={running}
+                oninput={(e) => (row.binning = optional(e.currentTarget.value))}
+                aria-label="Binning"
+              />
+            </td>
+            <td>
+              <select bind:value={row.frameType} disabled={running} aria-label="Frame type">
+                {#each frameTypes as t (t)}<option>{t}</option>{/each}
+              </select>
+            </td>
+          {/if}
+          <td class="mono muted nowrap">{duration((row.count || 0) * (row.exposureSeconds || 0))}</td>
+          {#if progress}<td class="mono">{#if p}{p.done}/{p.count}{p.skipped ? ' skipped' : ''}{/if}</td>{/if}
           <td class="row-buttons">
             <button class="icon" title="Move up" disabled={running} onclick={() => moveRow(i, -1)}>↑</button>
             <button class="icon" title="Move down" disabled={running} onclick={() => moveRow(i, 1)}>↓</button>
@@ -305,6 +385,9 @@
   </div>
   <div class="row">
     <button class="secondary small" disabled={running} onclick={addRow}>+ Row</button>
+    <button class="link" aria-expanded={more} onclick={() => (more = !more)}
+      >{more ? 'Hide' : 'Show'} {dslr ? 'bin and type' : 'gain, offset, bin and type'}{!more && extras ? ` (${extras})` : ''}</button
+    >
     <label class="inline">
       Order
       <select bind:value={plan.order} disabled={running}>
@@ -313,26 +396,30 @@
       </select>
     </label>
   </div>
+  </div>
+  {/if}
 </section>
 
 <style>
-  /* A little brighter than the page, so each target reads as one block. */
+  /* Each target in its own colour, down the side and behind its name, so where one ends and the next starts is plain. */
   .card {
     min-width: 0;
-    border: 1px solid color-mix(in srgb, var(--text) 8%, var(--panel-border));
+    border: 1px solid color-mix(in srgb, var(--tint) 45%, var(--panel-border));
+    border-left: 6px solid var(--tint);
     border-radius: var(--radius);
-    background: color-mix(in srgb, var(--text) 4%, transparent);
-    padding: 10px 12px;
-    display: grid;
-    gap: 8px;
+    background: color-mix(in srgb, var(--text) 3%, transparent);
   }
   .card.current {
-    border-color: var(--warn);
+    outline: 1px solid var(--info);
+    outline-offset: 2px;
   }
   header {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    min-height: 32px;
+    padding: 6px 12px;
+    background: color-mix(in srgb, var(--tint) 16%, transparent);
   }
   .number {
     width: 22px;
@@ -341,18 +428,99 @@
     display: grid;
     place-items: center;
     font-size: var(--fs-label);
-    background: var(--input);
-    color: var(--muted);
+    font-weight: 700;
+    background: var(--tint);
+    color: #111;
     flex: none;
   }
-  .name {
+  .title {
+    all: unset;
     flex: 1;
-    min-width: 120px;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 14px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .title:focus-visible {
+    outline: 2px solid var(--accent);
+  }
+  .title b {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .when-text {
+    font-size: var(--fs-label);
+  }
+  .warn {
+    color: var(--warn);
+  }
+  .time {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .link {
+    background: none;
+    border: none;
+    padding: 2px 4px;
+    font-size: var(--fs-label);
+    font-weight: normal;
+    color: var(--accent);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 9px 12px 10px 44px;
+    font-size: var(--fs-label);
+  }
+  .chip {
+    padding: 2px 9px;
+    border-radius: 99px;
+    background: var(--input);
+    color: var(--muted);
+  }
+  .chip b {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .chip.warn,
+  .chip.warn b {
+    color: var(--warn);
+  }
+  .body {
+    display: grid;
+    gap: 8px;
+    padding: 12px 14px 14px;
+  }
+  .name {
+    flex: 1 1 320px;
+    min-width: 80px;
     max-width: 320px;
     font-weight: 600;
   }
-  .note {
+  .applied {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
     margin: 0;
+    padding: 5px 8px;
+    border-radius: var(--radius);
+    background: var(--input);
+    font-size: var(--fs-label);
+  }
+  .applied .what {
+    flex: 1;
+  }
+  .nowrap {
+    white-space: nowrap;
+  }
+  .note {
+    margin: 8px 14px 0;
     font-size: var(--fs-label);
   }
   .grid {
@@ -396,26 +564,27 @@
     color: var(--text);
   }
   h4 {
-    font-size: var(--fs-label);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-    margin: 4px 0 0;
-    align-items: center;
     display: flex;
+    align-items: center;
     gap: 10px;
-    font-weight: normal;
+    margin: 0;
+    font-size: var(--fs-label);
+    font-weight: 600;
+    color: var(--text);
+  }
+  h4.frames {
+    margin-top: 6px;
+    padding-top: 12px;
+    border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
   }
   .totals {
-    text-transform: none;
-    letter-spacing: 0;
+    font-weight: normal;
   }
   .stack-tick {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    text-transform: none;
-    letter-spacing: 0;
+    font-weight: normal;
     cursor: pointer;
   }
   .buttons {
@@ -426,7 +595,6 @@
     font-size: var(--fs-label);
   }
   table {
-    width: 100%;
     border-collapse: collapse;
     font-size: var(--fs-body);
   }
@@ -439,6 +607,10 @@
   }
   td {
     padding: 2px 4px;
+  }
+  th,
+  td {
+    padding-right: 14px;
   }
   td input[type='number'],
   td :global(input.mono) {
@@ -460,6 +632,7 @@
     color: var(--muted);
   }
   .row {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 14px;

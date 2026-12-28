@@ -4,8 +4,19 @@ What changed in each release. The newest is first. A release's section here beco
 
 ## [Unreleased]
 
+### Added
+
+- **Imaging presets:** **Preset ▾** beside a target's frames saves them under a name ("LRGB broadband") and fills in
+  another target's from it, or every target's at once, with **Undo**. A preset is only the frames (filters, exposures,
+  counts, gain and so on) and their order; the target, its times and the rest of the plan stay as they are. They're
+  kept on the mini PC, so every browser has them, and are in its backups.
+
 ### Changed
 
+- **A plan you can read at a glance:** each target in the Plan tab is a card in its own colour, saying its name, when it
+  runs, its frames and how long they take. **Change** opens one to edit, one at a time. The settings for the whole
+  night (Start, Between frames, At the end) are a line each until you open them, and gain, offset, bin and type are
+  behind a link. While a plan runs, the target being imaged is the one open.
 - **Weather station:** **Automatic** no longer picks a mount whose driver also offers weather (OnStep's does, with or
   without sensors). If your mount does have weather sensors, choose it in the Observatory box.
 

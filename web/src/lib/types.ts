@@ -237,6 +237,13 @@ export interface SequenceRow {
   iso?: string | null
 }
 
+/** A target's frames under a name, to fill in another target's with. */
+export interface ImagingPreset {
+  name: string
+  rows: SequenceRow[]
+  order: 'ByRow' | 'Cycle'
+}
+
 export interface SequenceTarget {
   name: string
   /** J2000, "hh:mm:ss" or decimal hours */
